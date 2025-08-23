@@ -1,0 +1,93 @@
+version: '3.8'
+
+services:
+  auth-service:
+    build:
+      context: ./services/auth
+      dockerfile: Dockerfile
+    ports:
+      - "8001:8001"
+    environment:
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY}
+      - SUPABASE_SERVICE_ROLE_KEY=${SUPABASE_SERVICE_ROLE_KEY}
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_EXPIRATION_HOURS=${JWT_EXPIRATION_HOURS:-168}
+      - JWT_EXPIRATION_HOURS_GUEST=${JWT_EXPIRATION_HOURS_GUEST:-24}
+    volumes:
+      - ./services/auth:/app
+    networks:
+      - ai-quiz-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  room-service:
+    build:
+      context: ./services/room-service
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - AUTH_SERVICE_URL=http://auth-service:8001
+      - JWT_SECRET=${JWT_SECRET}
+      - BROADCAST_TOKEN=${BROADCAST_TOKEN:-change-me}
+    volumes:
+      - ./services/room-service:/app
+    depends_on:
+      auth-service:
+        condition: service_healthy
+    networks:
+      - ai-quiz-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  matchmaking-redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+    networks:
+      - ai-quiz-network
+
+  matchmaking-service:
+    build:
+      context: ./services/matchmaking
+      dockerfile: Dockerfile
+    ports:
+      - "8002:8002"
+    environment:
+      - REDIS_URL=redis://matchmaking-redis:6379
+      - APP_HOST=0.0.0.0
+      - APP_PORT=8002
+    depends_on:
+      matchmaking-redis:
+        condition: service_started
+    networks:
+      - ai-quiz-network
+
+  mcp-orchestrator:
+    build:
+      context: ./services/mcp-orchestrator
+      dockerfile: Dockerfile
+    ports:
+      - "8010:8010"
+    environment:
+      - MATCHMAKING_URL=http://matchmaking-service:8002
+      - ROOM_SERVICE_URL=http://room-service:8000
+      - AI_SERVICE_URL=${AI_SERVICE_URL:-http://ai-service:8020}
+      - BROADCAST_TOKEN=${BROADCAST_TOKEN:-change-me}
+    depends_on:
+      room-service:
+        condition: service_started
+    networks:
+      - ai-quiz-network
+
+networks:
+  ai-quiz-network:
+    driver: bridge 
